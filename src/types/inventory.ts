@@ -166,11 +166,51 @@ export interface RequisitionVoucher {
   updatedAt: string;
 }
 
+export type PhysicalCountCondition =
+  | 'good'
+  | 'damaged'
+  | 'expired'
+  | 'obsolete';
+
+export interface PhysicalCountItem {
+  materialId: string;
+  materialCode: string;
+  materialName: string;
+  category: string;
+  unit: string;
+  unitPrice: number;
+  bookQty: number;
+  actualQty: number | null;
+  condition: PhysicalCountCondition;
+  remark: string;
+}
+
+export interface PhysicalInventoryCount {
+  id: string;
+  docNo: string;
+  title: string;
+  fiscalYearBE: number;
+  countDate: string; // YYYY-MM-DD
+  status: 'draft' | 'completed' | 'adjusted';
+  committeeChairName: string;
+  committeeChairTitle: string;
+  committeeMember1Name: string;
+  committeeMember1Title: string;
+  committeeMember2Name: string;
+  committeeMember2Title: string;
+  items: PhysicalCountItem[];
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+  adjustedAt?: string;
+}
+
 export type AppView =
   | 'overview'
   | 'ledger'
   | 'stockcard'
   | 'requisition'
+  | 'physical_count'
   | 'summary'
   | 'audit_reports'
   | 'depreciation'

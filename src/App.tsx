@@ -24,6 +24,8 @@ import {
   DEFAULT_MATERIAL_CATEGORIES,
   MaterialCategory,
   MaterialEntry,
+  PhysicalCountItem,
+  PhysicalInventoryCount,
   RequisitionVoucher,
   SheetsDatabaseConfig,
   SheetsSyncStatus,
@@ -35,11 +37,16 @@ import {
   INITIAL_MOVEMENTS,
   INITIAL_REQUISITIONS,
 } from './data/initialMaterials';
-import { computeMaterialRow, groupTotalsByCategory } from './utils/calculations';
+import {
+  computeMaterialRow,
+  groupTotalsByCategory,
+  roundCurrency,
+} from './utils/calculations';
 import {
   exportAuditDocumentToExcel,
   exportCategorySummaryToExcel,
   exportLedgerToExcel,
+  exportPhysicalCountToExcel,
   exportRequisitionToExcel,
   exportStockCardToExcel,
 } from './utils/exportExcel';
@@ -93,6 +100,10 @@ import {
   PrintableAuditBundle,
   PrintableAuditDocument,
 } from './components/AuditReportsView';
+import {
+  PhysicalInventoryCountView,
+  PrintablePhysicalCountDocument,
+} from './components/PhysicalInventoryCountView';
 
 const STORAGE_KEYS = {
   agency: 'thai_material_ledger_agency_v1',
@@ -100,6 +111,7 @@ const STORAGE_KEYS = {
   movements: 'thai_material_ledger_movements_v1',
   categories: 'thai_material_ledger_categories_v1',
   requisitions: 'thai_material_ledger_requisitions_v1',
+  physicalCounts: 'thai_material_ledger_physical_counts_v1',
   lastBackup: 'thai_material_ledger_last_backup_v1',
   sheetsSync: 'thai_material_ledger_sheets_sync_v1',
   sheetsDbConfig: 'thai_material_ledger_sheets_db_config_v1',
@@ -124,6 +136,95 @@ function loadFromStorage<T>(key: string, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function getUnitPriceForCount(row: ComputedMaterialRow): number {
+  return (
+    row.purchasedUnitPrice ||
+    row.beginningUnitPrice ||
+    row.usedUnitPrice ||
+    0
+  );
+}
+
+function createCountItemsFromRows(
+  rows: ComputedMaterialRow[]
+): PhysicalCountItem[] {
+  return rows
+    .filter((r) => !r.isPriceVariant)
+    .map((r) => ({
+      materialId: r.id,
+      materialCode: r.code,
+      materialName: r.name,
+      category: r.category,
+      unit: r.unit,
+      unitPrice: getUnitPriceForCount(r),
+      bookQty: r.remainingQty,
+      actualQty: null,
+      condition: 'good',
+      remark: '',
+    }));
+}
+
+function createInitialPhysicalCount(
+  agency: AgencyProfile,
+  materialsList: MaterialEntry[]
+): PhysicalInventoryCount {
+  const rows = materialsList.map(computeMaterialRow).filter((r) => !r.isPriceVariant);
+  const nowIso = new Date().toISOString();
+  const todayIso = nowIso.slice(0, 10);
+
+  const items: PhysicalCountItem[] = rows.map((r, idx) => {
+    let actualQty: number | null = r.remainingQty;
+    let condition: PhysicalCountItem['condition'] = 'good';
+    let remark = '';
+
+    if (idx === 1 && r.remainingQty > 1) {
+      actualQty = Math.max(0, r.remainingQty - 1);
+      condition = 'damaged';
+      remark = 'พบชำรุด 1 หน่วย รอตรวจสอบจำหน่าย';
+    } else if (idx === 2) {
+      actualQty = r.remainingQty + 2;
+      remark = 'พบคงเหลือเกินบัญชี รอตรวจสอบเอกสารรับเข้า';
+    } else if (idx >= 5) {
+      actualQty = null;
+    }
+
+    return {
+      materialId: r.id,
+      materialCode: r.code,
+      materialName: r.name,
+      category: r.category,
+      unit: r.unit,
+      unitPrice: getUnitPriceForCount(r),
+      bookQty: r.remainingQty,
+      actualQty,
+      condition,
+      remark,
+    };
+  });
+
+  return {
+    id: `pc-${agency.fiscalYearBE}-001`,
+    docNo: `ต.น. ${agency.fiscalYearBE}/01`,
+    title: `การตรวจนับพัสดุประจำปีงบประมาณ พ.ศ. ${agency.fiscalYearBE}`,
+    fiscalYearBE: agency.fiscalYearBE,
+    countDate: todayIso,
+    status: 'draft',
+    committeeChairName: agency.committeeChairName || '',
+    committeeChairTitle:
+      agency.committeeChairTitle || 'ประธานกรรมการตรวจนับพัสดุ',
+    committeeMember1Name: agency.committeeMember1Name || '',
+    committeeMember1Title:
+      agency.committeeMember1Title || 'กรรมการตรวจนับพัสดุ',
+    committeeMember2Name: agency.committeeMember2Name || '',
+    committeeMember2Title:
+      agency.committeeMember2Title || 'กรรมการตรวจนับพัสดุ',
+    items,
+    note: 'ตัวอย่างรอบตรวจนับพัสดุประจำปี สามารถแก้ไขยอดตรวจนับจริงหรือสร้างรอบตรวจนับใหม่ได้',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
 }
 
 export default function App() {
@@ -158,6 +259,21 @@ export default function App() {
   const [selectedStockCardId, setSelectedStockCardId] = useState<string>(
     () => INITIAL_MATERIALS.find((m) => !m.isPriceVariant)?.id || ''
   );
+  const [physicalCounts, setPhysicalCounts] = useState<PhysicalInventoryCount[]>(
+    () =>
+      loadFromStorage<PhysicalInventoryCount[]>(STORAGE_KEYS.physicalCounts, [
+        createInitialPhysicalCount(DEFAULT_AGENCY_PROFILE, INITIAL_MATERIALS),
+      ])
+  );
+  const [selectedCountId, setSelectedCountId] = useState<string>(() => {
+    const stored = loadFromStorage<PhysicalInventoryCount[]>(
+      STORAGE_KEYS.physicalCounts,
+      []
+    );
+    return stored[0]?.id || `pc-${DEFAULT_AGENCY_PROFILE.fiscalYearBE}-001`;
+  });
+  const [deleteCountTarget, setDeleteCountTarget] =
+    useState<PhysicalInventoryCount | null>(null);
   const [activeAuditDocId, setActiveAuditDocId] = useState<AuditDocId>('doc4');
 
   // Google Workspace Auth state (access token is kept strictly in memory via googleAuth.ts)
@@ -194,6 +310,7 @@ export default function App() {
     | 'summary'
     | 'requisition'
     | 'stockcard'
+    | 'physical_count'
     | 'audit_single'
     | 'audit_bundle'
   >('ledger');
@@ -306,6 +423,17 @@ export default function App() {
       // ignore quota errors
     }
   }, [requisitions]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.physicalCounts,
+        JSON.stringify(physicalCounts)
+      );
+    } catch {
+      // ignore quota errors
+    }
+  }, [physicalCounts]);
 
   useEffect(() => {
     const unsubscribe = initAuth(
@@ -491,6 +619,14 @@ export default function App() {
   const activeAuditDoc = useMemo(
     () => buildAuditDocumentData(activeAuditDocId, computedRows, agency),
     [activeAuditDocId, computedRows, agency]
+  );
+
+  const activePhysicalCount = useMemo(
+    () =>
+      physicalCounts.find((r) => r.id === selectedCountId) ||
+      physicalCounts[0] ||
+      null,
+    [physicalCounts, selectedCountId]
   );
 
   const alertCount = useMemo(
@@ -837,6 +973,207 @@ export default function App() {
     setDeleteVoucherTarget(null);
   };
 
+  const handleCreatePhysicalCount = () => {
+    const nowIso = new Date().toISOString();
+    const seq = physicalCounts.length + 1;
+    const seqStr = String(seq).padStart(2, '0');
+    const newRecord: PhysicalInventoryCount = {
+      id: `pc-${Date.now()}`,
+      docNo: `ต.น. ${agency.fiscalYearBE}/${seqStr}`,
+      title: `การตรวจนับพัสดุประจำปีงบประมาณ พ.ศ. ${agency.fiscalYearBE} (รอบที่ ${seq})`,
+      fiscalYearBE: agency.fiscalYearBE,
+      countDate: nowIso.slice(0, 10),
+      status: 'draft',
+      committeeChairName: agency.committeeChairName || '',
+      committeeChairTitle:
+        agency.committeeChairTitle || 'ประธานกรรมการตรวจนับพัสดุ',
+      committeeMember1Name: agency.committeeMember1Name || '',
+      committeeMember1Title:
+        agency.committeeMember1Title || 'กรรมการตรวจนับพัสดุ',
+      committeeMember2Name: agency.committeeMember2Name || '',
+      committeeMember2Title:
+        agency.committeeMember2Title || 'กรรมการตรวจนับพัสดุ',
+      items: createCountItemsFromRows(computedRows),
+      note: '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    setPhysicalCounts((prev) => [newRecord, ...prev]);
+    setSelectedCountId(newRecord.id);
+  };
+
+  const handleUpdatePhysicalCount = (next: PhysicalInventoryCount) => {
+    setPhysicalCounts((prev) =>
+      prev.map((r) => (r.id === next.id ? next : r))
+    );
+  };
+
+  const handleRefreshPhysicalCountBookQty = (recordId: string) => {
+    const liveMains = computedRows.filter((r) => !r.isPriceVariant);
+    const liveById = new Map(liveMains.map((m) => [m.id, m]));
+    const nowIso = new Date().toISOString();
+
+    setPhysicalCounts((prev) =>
+      prev.map((rec) => {
+        if (rec.id !== recordId || rec.status === 'adjusted') return rec;
+        const seenIds = new Set<string>();
+        const updatedItems: PhysicalCountItem[] = rec.items.map((item) => {
+          seenIds.add(item.materialId);
+          const live = liveById.get(item.materialId);
+          if (!live) return item;
+          return {
+            ...item,
+            materialCode: live.code,
+            materialName: live.name,
+            category: live.category,
+            unit: live.unit,
+            unitPrice: getUnitPriceForCount(live),
+            bookQty: live.remainingQty,
+          };
+        });
+
+        for (const live of liveMains) {
+          if (!seenIds.has(live.id)) {
+            updatedItems.push({
+              materialId: live.id,
+              materialCode: live.code,
+              materialName: live.name,
+              category: live.category,
+              unit: live.unit,
+              unitPrice: getUnitPriceForCount(live),
+              bookQty: live.remainingQty,
+              actualQty: null,
+              condition: 'good',
+              remark: '',
+            });
+          }
+        }
+
+        return {
+          ...rec,
+          items: updatedItems,
+          updatedAt: nowIso,
+        };
+      })
+    );
+  };
+
+  const handleConfirmDeleteCount = () => {
+    if (!deleteCountTarget) return;
+    const remaining = physicalCounts.filter(
+      (r) => r.id !== deleteCountTarget.id
+    );
+    setPhysicalCounts(remaining);
+    if (selectedCountId === deleteCountTarget.id) {
+      setSelectedCountId(remaining[0]?.id || '');
+    }
+    setDeleteCountTarget(null);
+  };
+
+  const handleAdjustStockFromCount = (record: PhysicalInventoryCount) => {
+    if (record.status === 'adjusted') return;
+    const nowIso = new Date().toISOString();
+    const adjustItems = record.items.filter(
+      (item) =>
+        item.actualQty !== null &&
+        item.actualQty !== undefined &&
+        Math.abs(roundCurrency(item.actualQty - item.bookQty)) > 0.0001
+    );
+
+    if (adjustItems.length === 0) return;
+
+    const deltaMap = new Map<string, { diff: number; item: PhysicalCountItem }>();
+    for (const item of adjustItems) {
+      const diff = roundCurrency((item.actualQty as number) - item.bookQty);
+      deltaMap.set(item.materialId, { diff, item });
+    }
+
+    const newMovements: StockMovement[] = [];
+
+    setMaterials((prev) =>
+      prev.map((m) => {
+        const adj = deltaMap.get(m.id);
+        if (!adj) return m;
+        const unitPrice = adj.item.unitPrice;
+        const absDiff = Math.abs(adj.diff);
+        if (adj.diff > 0) {
+          const nextPurchasedQty = roundCurrency(m.purchasedQty + absDiff);
+          const nextTotalVal =
+            m.purchasedQty * m.purchasedUnitPrice + absDiff * unitPrice;
+          const weightedPrice =
+            nextPurchasedQty > 0
+              ? roundCurrency(nextTotalVal / nextPurchasedQty)
+              : unitPrice;
+          newMovements.push({
+            id: `mov-adj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            materialId: m.id,
+            materialCode: m.code,
+            materialName: m.name,
+            type: 'purchase',
+            qty: absDiff,
+            unitPrice,
+            totalAmount: roundCurrency(absDiff * unitPrice),
+            date: record.countDate || nowIso.slice(0, 10),
+            docNo: record.docNo,
+            counterparty: 'ปรับยอดจากการตรวจนับพัสดุประจำปี (เกินบัญชี)',
+            note:
+              adj.item.remark ||
+              `ปรับเพิ่มยอดจากผลตรวจนับจริง (${adj.item.bookQty} → ${adj.item.actualQty})`,
+          });
+          return {
+            ...m,
+            purchasedQty: nextPurchasedQty,
+            purchasedUnitPrice: weightedPrice,
+            updatedAt: nowIso,
+          };
+        } else {
+          const nextUsedQty = roundCurrency(m.usedQty + absDiff);
+          const fallbackPrice =
+            m.usedUnitPrice || m.purchasedUnitPrice || m.beginningUnitPrice || unitPrice;
+          newMovements.push({
+            id: `mov-adj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            materialId: m.id,
+            materialCode: m.code,
+            materialName: m.name,
+            type: 'use',
+            qty: absDiff,
+            unitPrice: fallbackPrice,
+            totalAmount: roundCurrency(absDiff * fallbackPrice),
+            date: record.countDate || nowIso.slice(0, 10),
+            docNo: record.docNo,
+            counterparty: 'ปรับยอดจากการตรวจนับพัสดุประจำปี (ขาดบัญชี)',
+            note:
+              adj.item.remark ||
+              `ปรับลดยอดจากผลตรวจนับจริง (${adj.item.bookQty} → ${adj.item.actualQty})`,
+          });
+          return {
+            ...m,
+            usedQty: nextUsedQty,
+            usedUnitPrice: m.usedUnitPrice > 0 ? m.usedUnitPrice : fallbackPrice,
+            updatedAt: nowIso,
+          };
+        }
+      })
+    );
+
+    if (newMovements.length > 0) {
+      setMovements((prev) => [...newMovements, ...prev]);
+    }
+
+    setPhysicalCounts((prev) =>
+      prev.map((r) =>
+        r.id === record.id
+          ? {
+              ...r,
+              status: 'adjusted',
+              adjustedAt: nowIso,
+              updatedAt: nowIso,
+            }
+          : r
+      )
+    );
+  };
+
   const handleAddCategory = (name: string) => {
     setCategories((prev) => (prev.includes(name) ? prev : [...prev, name]));
   };
@@ -898,6 +1235,7 @@ export default function App() {
       materials,
       movements,
       requisitions,
+      physicalCounts,
     });
     const filename = downloadBackupJson(payload);
     const nowIso = new Date().toISOString();
@@ -921,6 +1259,10 @@ export default function App() {
       setMaterials(next.materials);
       setMovements(next.movements);
       setRequisitions(next.requisitions);
+      if (Array.isArray(next.physicalCounts)) {
+        setPhysicalCounts(next.physicalCounts);
+        setSelectedCountId(next.physicalCounts[0]?.id || '');
+      }
       setSelectedCategory('all');
       setSelectedVoucherId(next.requisitions[0]?.id || '');
       setSelectedStockCardId(
@@ -929,7 +1271,7 @@ export default function App() {
           ''
       );
       return {
-        message: `กู้คืนข้อมูลทั้งหมดเรียบร้อยแล้ว (${next.materials.length} รายการวัสดุ, ${next.movements.length} ประวัติรับ-จ่าย, ${next.requisitions.length} ใบเบิก)`,
+        message: `กู้คืนข้อมูลทั้งหมดเรียบร้อยแล้ว (${next.materials.length} รายการวัสดุ, ${next.movements.length} ประวัติรับ-จ่าย, ${next.requisitions.length} ใบเบิก, ${(next.physicalCounts || []).length} รอบตรวจนับ)`,
       };
     }
 
@@ -940,6 +1282,7 @@ export default function App() {
         materials,
         movements,
         requisitions,
+        physicalCounts,
       },
       payload.data
     );
@@ -947,6 +1290,9 @@ export default function App() {
     setMaterials(result.merged.materials);
     setMovements(result.merged.movements);
     setRequisitions(result.merged.requisitions);
+    if (Array.isArray(result.merged.physicalCounts)) {
+      setPhysicalCounts(result.merged.physicalCounts);
+    }
 
     return {
       message: `ผสานข้อมูลเรียบร้อยแล้ว: เพิ่มวัสดุใหม่ ${result.addedMaterials} รายการ, ประเภท ${result.addedCategories} หมวด, ประวัติรับ-จ่าย ${result.addedMovements} รายการ และใบเบิก ${result.addedRequisitions} ใบ`,
@@ -958,6 +1304,7 @@ export default function App() {
     ledger: 'แบบบัญชีรายงานวัสดุประจำปี',
     stockcard: 'รายงานบัญชีวัสดุ (รายตัว)',
     requisition: 'เบิกจ่ายวัสดุ (ใบเบิกวัสดุ)',
+    physical_count: 'บันทึกผลการตรวจนับพัสดุประจำปี',
     summary: 'แบบสรุปประเภทวัสดุคงเหลือ ประจำปีงบประมาณ',
     audit_reports: 'ชุดรายงานตรวจสอบพัสดุประจำปี (เอกสาร 2–4)',
     depreciation: 'คำนวณค่าเสื่อมราคาแบบเส้นตรงรายปี',
@@ -1032,7 +1379,8 @@ export default function App() {
                 type="button"
                 disabled={
                   (activeView === 'requisition' && !activeVoucher) ||
-                  (activeView === 'stockcard' && !activeStockCardMaterial)
+                  (activeView === 'stockcard' && !activeStockCardMaterial) ||
+                  (activeView === 'physical_count' && !activePhysicalCount)
                 }
                 onClick={() => {
                   if (activeView === 'summary') {
@@ -1051,6 +1399,10 @@ export default function App() {
                         agency
                       );
                     }
+                  } else if (activeView === 'physical_count') {
+                    if (activePhysicalCount) {
+                      exportPhysicalCountToExcel(activePhysicalCount, agency);
+                    }
                   } else {
                     exportLedgerToExcel(agency, exportRows, categoryLabel);
                   }
@@ -1065,7 +1417,8 @@ export default function App() {
                 type="button"
                 disabled={
                   (activeView === 'requisition' && !activeVoucher) ||
-                  (activeView === 'stockcard' && !activeStockCardMaterial)
+                  (activeView === 'stockcard' && !activeStockCardMaterial) ||
+                  (activeView === 'physical_count' && !activePhysicalCount)
                 }
                 onClick={() => {
                   if (activeView === 'summary') {
@@ -1082,6 +1435,11 @@ export default function App() {
                   } else if (activeView === 'stockcard') {
                     if (activeStockCardMaterial) {
                       setPrintTarget('stockcard');
+                      setTimeout(() => window.print(), 120);
+                    }
+                  } else if (activeView === 'physical_count') {
+                    if (activePhysicalCount) {
+                      setPrintTarget('physical_count');
                       setTimeout(() => window.print(), 120);
                     }
                   } else {
@@ -1317,6 +1675,26 @@ export default function App() {
               />
             )}
 
+            {activeView === 'physical_count' && (
+              <PhysicalInventoryCountView
+                agency={agency}
+                rows={computedRows}
+                categories={categories}
+                records={physicalCounts}
+                selectedRecordId={activePhysicalCount?.id || ''}
+                onSelectRecord={setSelectedCountId}
+                onCreateRecord={handleCreatePhysicalCount}
+                onUpdateRecord={handleUpdatePhysicalCount}
+                onDeleteRecord={(record) => setDeleteCountTarget(record)}
+                onRefreshBookQty={handleRefreshPhysicalCountBookQty}
+                onAdjustInventory={handleAdjustStockFromCount}
+                onPrintReport={() => {
+                  setPrintTarget('physical_count');
+                  setTimeout(() => window.print(), 150);
+                }}
+              />
+            )}
+
             {activeView === 'depreciation' && (
               <DepreciationView
                 agency={agency}
@@ -1441,6 +1819,13 @@ export default function App() {
             agency={agency}
           />
         </div>
+      ) : printTarget === 'physical_count' && activePhysicalCount ? (
+        <div className="print-only">
+          <PrintablePhysicalCountDocument
+            record={activePhysicalCount}
+            agency={agency}
+          />
+        </div>
       ) : printTarget === 'audit_single' ? (
         <div className="print-only">
           <PrintableAuditDocument doc={activeAuditDoc} agency={agency} />
@@ -1551,6 +1936,20 @@ export default function App() {
         onCancel={() => setDeleteVoucherTarget(null)}
       />
 
+      {/* Delete Physical Count Confirmation Modal */}
+      <ConfirmModal
+        open={Boolean(deleteCountTarget)}
+        title="ยืนยันการลบรอบตรวจนับพัสดุ?"
+        description={`คุณต้องการลบรอบตรวจนับเลขที่ "${
+          deleteCountTarget?.docNo || ''
+        }" (${deleteCountTarget?.title || ''}) หรือไม่?`}
+        confirmLabel="ลบรอบตรวจนับ"
+        cancelLabel="ยกเลิก"
+        tone="danger"
+        onConfirm={handleConfirmDeleteCount}
+        onCancel={() => setDeleteCountTarget(null)}
+      />
+
       {/* JSON Backup & Restore Modal */}
       <BackupRestoreModal
         open={backupModalOpen}
@@ -1560,6 +1959,7 @@ export default function App() {
           materials,
           movements,
           requisitions,
+          physicalCounts,
         }}
         lastBackupAt={lastBackupAt}
         onDownloadBackup={handleDownloadBackupJson}

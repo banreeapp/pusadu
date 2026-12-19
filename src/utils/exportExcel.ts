@@ -2,6 +2,8 @@ import * as XLSX from 'xlsx';
 import {
   AgencyProfile,
   ComputedMaterialRow,
+  PhysicalCountCondition,
+  PhysicalInventoryCount,
   RequisitionVoucher,
 } from '../types/inventory';
 import {
@@ -824,6 +826,204 @@ export function exportFullAuditBundleToExcel(
     `ชุดรายงานตรวจสอบพัสดุ_เอกสาร1-4_${agency.fiscalYearBE}_${disbCode}.xlsx`
   );
 }
+
+const CONDITION_LABELS_TH: Record<PhysicalCountCondition, string> = {
+  good: 'ปกติ / ใช้งานได้',
+  damaged: 'ชำรุด',
+  expired: 'หมดอายุ',
+  obsolete: 'เสื่อมสภาพ',
+};
+
+export function exportPhysicalCountToExcel(
+  record: PhysicalInventoryCount,
+  agency: AgencyProfile
+) {
+  const wb = XLSX.utils.book_new();
+
+  let totalBookVal = 0;
+  let totalActualVal = 0;
+  let totalVarVal = 0;
+  let countedCount = 0;
+  let matchedCount = 0;
+  let shortCount = 0;
+  let overCount = 0;
+
+  const dataRows = record.items.map((item, idx) => {
+    const bookVal = roundCurrency(item.bookQty * item.unitPrice);
+    totalBookVal += bookVal;
+
+    const isCounted = item.actualQty !== null && item.actualQty !== undefined;
+    const actualQty = isCounted ? Number(item.actualQty) : null;
+    const actualVal =
+      actualQty !== null ? roundCurrency(actualQty * item.unitPrice) : null;
+    const varianceQty =
+      actualQty !== null
+        ? Math.round((actualQty - item.bookQty) * 100) / 100
+        : null;
+    const varianceVal =
+      varianceQty !== null ? roundCurrency(varianceQty * item.unitPrice) : null;
+
+    if (isCounted) {
+      countedCount += 1;
+      totalActualVal += actualVal || 0;
+      totalVarVal += varianceVal || 0;
+      if (varianceQty === 0) matchedCount += 1;
+      else if ((varianceQty || 0) < 0) shortCount += 1;
+      else overCount += 1;
+    }
+
+    const statusLabel = !isCounted
+      ? 'ยังไม่ตรวจนับ'
+      : varianceQty === 0
+      ? 'ตรงกับบัญชี'
+      : (varianceQty || 0) < 0
+      ? 'ขาดบัญชี'
+      : 'เกินบัญชี';
+
+    return [
+      idx + 1,
+      item.materialCode,
+      item.materialName,
+      item.category,
+      item.unit,
+      item.unitPrice,
+      item.bookQty,
+      bookVal,
+      actualQty !== null ? actualQty : '',
+      actualVal !== null ? actualVal : '',
+      varianceQty !== null ? varianceQty : '',
+      varianceVal !== null ? varianceVal : '',
+      statusLabel,
+      CONDITION_LABELS_TH[item.condition] || item.condition,
+      item.remark || '',
+    ];
+  });
+
+  const statusText =
+    record.status === 'adjusted'
+      ? 'ปรับยอดบัญชีแล้ว'
+      : record.status === 'completed'
+      ? 'ตรวจนับเสร็จสิ้น'
+      : 'กำลังตรวจนับ (ร่าง)';
+
+  const sheetData: (string | number)[][] = [
+    ['รายงานผลการตรวจนับพัสดุประจำปี (Physical Inventory Count)'],
+    [`หน่วยงาน: ${agency.agencyName}`, '', '', '', '', '', `รหัสศูนย์ต้นทุน: ${agency.costCenterCode}`],
+    [
+      `เลขที่เอกสาร: ${record.docNo}`,
+      '',
+      `ชื่อรอบตรวจนับ: ${record.title}`,
+      '',
+      '',
+      '',
+      `วันที่ตรวจนับ: ${record.countDate}`,
+    ],
+    [
+      `ปีงบประมาณ พ.ศ. ${record.fiscalYearBE}`,
+      '',
+      `สถานะ: ${statusText}`,
+      '',
+      `ความคืบหน้า: ${countedCount}/${record.items.length} รายการ`,
+      '',
+      `ตรงบัญชี ${matchedCount} · ขาด ${shortCount} · เกิน ${overCount}`,
+    ],
+    [],
+    [
+      'ลำดับ',
+      'รหัสวัสดุ',
+      'รายการวัสดุ',
+      'ประเภทวัสดุ',
+      'หน่วยนับ',
+      'ราคาต่อหน่วย',
+      'ยอดคงเหลือทางบัญชี',
+      'มูลค่าทางบัญชี (บาท)',
+      'ยอดตรวจนับจริง',
+      'มูลค่าตรวจนับจริง (บาท)',
+      'ผลต่าง (จำนวน)',
+      'ผลต่าง (บาท)',
+      'ผลการเปรียบเทียบ',
+      'สภาพพัสดุ',
+      'หมายเหตุ / สาเหตุผลต่าง',
+    ],
+    ...dataRows,
+    [
+      'รวมสุทธิ',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      roundCurrency(totalBookVal),
+      '',
+      roundCurrency(totalActualVal),
+      '',
+      roundCurrency(totalVarVal),
+      '',
+      '',
+      '',
+    ],
+    [],
+    record.note ? [`หมายเหตุเพิ่มเติม: ${record.note}`] : [],
+    [],
+    ['คณะกรรมการตรวจสอบพัสดุประจำปี'],
+    [
+      `ลงชื่อ.................................... ประธานกรรมการ`,
+      '',
+      '',
+      `ลงชื่อ.................................... กรรมการ`,
+      '',
+      '',
+      `ลงชื่อ.................................... กรรมการ`,
+    ],
+    [
+      `(${record.committeeChairName || agency.committeeChairName || '........................................'})`,
+      '',
+      '',
+      `(${record.committeeMember1Name || agency.committeeMember1Name || '........................................'})`,
+      '',
+      '',
+      `(${record.committeeMember2Name || agency.committeeMember2Name || '........................................'})`,
+    ],
+    [
+      record.committeeChairTitle || agency.committeeChairTitle || '',
+      '',
+      '',
+      record.committeeMember1Title || agency.committeeMember1Title || '',
+      '',
+      '',
+      record.committeeMember2Title || agency.committeeMember2Title || '',
+    ],
+  ];
+
+  const ws = XLSX.utils.aoa_to_sheet(sheetData);
+  ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 14 } }];
+  ws['!cols'] = [
+    { wch: 7 },
+    { wch: 11 },
+    { wch: 30 },
+    { wch: 22 },
+    { wch: 10 },
+    { wch: 13 },
+    { wch: 15 },
+    { wch: 16 },
+    { wch: 14 },
+    { wch: 16 },
+    { wch: 13 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 15 },
+    { wch: 24 },
+  ];
+
+  XLSX.utils.book_append_sheet(wb, ws, 'ผลตรวจนับพัสดุ');
+  const safeDocNo = record.docNo.replace(/[/\\:*?"<>|]/g, '-');
+  XLSX.writeFile(
+    wb,
+    `ผลตรวจนับพัสดุประจำปี_${record.fiscalYearBE}_${safeDocNo}.xlsx`
+  );
+}
+
 
 
 

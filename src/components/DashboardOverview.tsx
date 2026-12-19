@@ -23,6 +23,7 @@ import {
   groupTotalsByCategory,
 } from '../utils/calculations';
 import { StockUsageTrendsChart } from './StockUsageTrendsChart';
+import { MonthlyFlowAnalyticsChart } from './MonthlyFlowAnalyticsChart';
 
 interface DashboardOverviewProps {
   agency: AgencyProfile;
@@ -137,6 +138,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Monthly Receipts & Disbursements Chart (Recharts) */}
+      <MonthlyFlowAnalyticsChart
+        agency={agency}
+        rows={rows}
+        categories={categories}
+        movements={movements}
+      />
 
       {/* Category Breakdown + Low Stock Alerts */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">

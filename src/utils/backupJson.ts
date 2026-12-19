@@ -4,6 +4,9 @@ import {
   DEFAULT_MATERIAL_CATEGORIES,
   DepreciationConfig,
   MaterialEntry,
+  PhysicalCountCondition,
+  PhysicalCountItem,
+  PhysicalInventoryCount,
   RequisitionItem,
   RequisitionVoucher,
   StockMovement,
@@ -18,6 +21,7 @@ export interface InventoryBackupData {
   materials: MaterialEntry[];
   movements: StockMovement[];
   requisitions: RequisitionVoucher[];
+  physicalCounts?: PhysicalInventoryCount[];
 }
 
 export interface InventoryBackupPayload {
@@ -320,6 +324,7 @@ export function buildBackupPayload(
       materials: data.materials,
       movements: data.movements,
       requisitions: data.requisitions,
+      physicalCounts: data.physicalCounts || [],
     },
   };
 }
@@ -446,6 +451,85 @@ export function parseAndValidateBackupJson(rawText: string): ParseBackupResult {
     warnings.push('ไม่พบข้อมูลใบเบิกวัสดุ (requisitions) ในไฟล์ ระบบตั้งค่าเริ่มต้นเป็น 0 ใบ');
   }
 
+  const validConditions: PhysicalCountCondition[] = [
+    'good',
+    'damaged',
+    'expired',
+    'obsolete',
+  ];
+  const physicalCounts: PhysicalInventoryCount[] = Array.isArray(
+    dataSource.physicalCounts
+  )
+    ? dataSource.physicalCounts
+        .map((raw, idx): PhysicalInventoryCount | null => {
+          if (typeof raw !== 'object' || raw === null) return null;
+          const obj = raw as Record<string, unknown>;
+          const items: PhysicalCountItem[] = Array.isArray(obj.items)
+            ? obj.items
+                .map((ri): PhysicalCountItem | null => {
+                  if (typeof ri !== 'object' || ri === null) return null;
+                  const it = ri as Record<string, unknown>;
+                  const materialName = toStringOrEmpty(it.materialName).trim();
+                  if (!materialName) return null;
+                  const cond = toStringOrEmpty(it.condition, 'good');
+                  return {
+                    materialId: toStringOrEmpty(it.materialId).trim(),
+                    materialCode: toStringOrEmpty(it.materialCode).trim(),
+                    materialName,
+                    category: toStringOrEmpty(it.category).trim(),
+                    unit: toStringOrEmpty(it.unit).trim() || 'หน่วย',
+                    unitPrice: Math.max(0, toFiniteNumber(it.unitPrice, 0)),
+                    bookQty: Math.max(0, toFiniteNumber(it.bookQty, 0)),
+                    actualQty:
+                      it.actualQty === null || it.actualQty === undefined
+                        ? null
+                        : Math.max(0, toFiniteNumber(it.actualQty, 0)),
+                    condition: validConditions.includes(
+                      cond as PhysicalCountCondition
+                    )
+                      ? (cond as PhysicalCountCondition)
+                      : 'good',
+                    remark: toStringOrEmpty(it.remark),
+                  };
+                })
+                .filter((x): x is PhysicalCountItem => x !== null)
+            : [];
+          const st = toStringOrEmpty(obj.status, 'draft');
+          return {
+            id:
+              toStringOrEmpty(obj.id).trim() ||
+              `cnt-restored-${Date.now()}-${idx}`,
+            docNo: toStringOrEmpty(obj.docNo).trim() || `ตน.${idx + 1}`,
+            title:
+              toStringOrEmpty(obj.title).trim() ||
+              'การตรวจนับพัสดุประจำปี',
+            fiscalYearBE: toFiniteNumber(
+              obj.fiscalYearBE,
+              DEFAULT_AGENCY_PROFILE.fiscalYearBE
+            ),
+            countDate:
+              toStringOrEmpty(obj.countDate) ||
+              new Date().toISOString().slice(0, 10),
+            status:
+              st === 'completed' || st === 'adjusted' ? st : 'draft',
+            committeeChairName: toStringOrEmpty(obj.committeeChairName),
+            committeeChairTitle: toStringOrEmpty(obj.committeeChairTitle),
+            committeeMember1Name: toStringOrEmpty(obj.committeeMember1Name),
+            committeeMember1Title: toStringOrEmpty(obj.committeeMember1Title),
+            committeeMember2Name: toStringOrEmpty(obj.committeeMember2Name),
+            committeeMember2Title: toStringOrEmpty(obj.committeeMember2Title),
+            items,
+            note: toStringOrEmpty(obj.note),
+            createdAt:
+              toStringOrEmpty(obj.createdAt) || new Date().toISOString(),
+            updatedAt:
+              toStringOrEmpty(obj.updatedAt) || new Date().toISOString(),
+            adjustedAt: toStringOrEmpty(obj.adjustedAt) || undefined,
+          };
+        })
+        .filter((x): x is PhysicalInventoryCount => x !== null)
+    : [];
+
   const agency = normalizeAgency(dataSource.agency);
   const exportedAt =
     toStringOrEmpty(root.exportedAt) || new Date().toISOString();
@@ -462,6 +546,7 @@ export function parseAndValidateBackupJson(rawText: string): ParseBackupResult {
       materials,
       movements,
       requisitions,
+      physicalCounts,
     },
   };
 
@@ -516,6 +601,13 @@ export function mergeBackupDatasets(
   );
   const requisitions = [...current.requisitions, ...newRequisitions];
 
+  const currentCounts = current.physicalCounts || [];
+  const existingCountIds = new Set(currentCounts.map((c) => c.id));
+  const newCounts = (incoming.physicalCounts || []).filter(
+    (c) => !existingCountIds.has(c.id)
+  );
+  const physicalCounts = [...newCounts, ...currentCounts];
+
   return {
     merged: {
       agency: current.agency,
@@ -523,6 +615,7 @@ export function mergeBackupDatasets(
       materials,
       movements,
       requisitions,
+      physicalCounts,
     },
     addedMaterials: newMaterials.length,
     addedMovements: newMovements.length,

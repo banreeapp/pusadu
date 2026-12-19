@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   BarChart3,
   BookOpen,
+  ClipboardCheck,
   ClipboardList,
   DatabaseBackup,
   FileCheck2,
@@ -63,6 +64,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'requisition',
       label: 'เบิกจ่ายวัสดุ (ใบเบิก)',
       icon: <ClipboardList className="h-4 w-4 shrink-0" />,
+    },
+    {
+      id: 'physical_count',
+      label: 'ตรวจนับพัสดุประจำปี',
+      icon: <ClipboardCheck className="h-4 w-4 shrink-0" />,
     },
     {
       id: 'summary',
