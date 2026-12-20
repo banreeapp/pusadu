@@ -1024,6 +1024,105 @@ export function exportPhysicalCountToExcel(
   );
 }
 
+export interface VendorPurchaseExportRow {
+  vendorName: string;
+  taxId?: string;
+  phone?: string;
+  orderCount: number;
+  totalQty: number;
+  totalAmount: number;
+  sharePct: number;
+  lastDate: string;
+}
+
+export function exportVendorSummaryToExcel(
+  agency: AgencyProfile,
+  rows: VendorPurchaseExportRow[],
+  scopeLabel: string
+) {
+  const wb = XLSX.utils.book_new();
+  const grandTotal = roundCurrency(
+    rows.reduce((sum, r) => sum + r.totalAmount, 0)
+  );
+  const grandOrders = rows.reduce((sum, r) => sum + r.orderCount, 0);
+
+  const dataRows: (string | number)[][] = rows.map((r, idx) => [
+    idx + 1,
+    r.vendorName,
+    r.taxId || '-',
+    r.phone || '-',
+    r.orderCount,
+    r.totalQty,
+    roundCurrency(r.totalAmount),
+    roundCurrency(r.sharePct),
+    r.lastDate || '-',
+  ]);
+
+  const sheetData: (string | number)[][] = [
+    ['รายงานวิเคราะห์ประวัติการจัดซื้อแยกตามผู้จัดจำหน่าย (Vendor / Supplier)'],
+    [
+      `หน่วยงาน: ${agency.agencyName}`,
+      '',
+      '',
+      '',
+      '',
+      `ขอบเขตข้อมูล: ${scopeLabel}`,
+    ],
+    [
+      `รหัสศูนย์ต้นทุน: ${agency.costCenterCode || '-'}`,
+      '',
+      '',
+      '',
+      '',
+      `ปีงบประมาณ พ.ศ. ${agency.fiscalYearBE}`,
+    ],
+    [],
+    [
+      'ลำดับ',
+      'ชื่อผู้จัดจำหน่าย / ร้านค้า / แหล่งที่มา',
+      'เลขประจำตัวผู้เสียภาษี',
+      'โทรศัพท์',
+      'จำนวนครั้งที่จัดซื้อ',
+      'ปริมาณรับเข้ารวม (หน่วย)',
+      'มูลค่าจัดซื้อรวม (บาท)',
+      'สัดส่วน (%)',
+      'วันที่รับเข้าล่าสุด',
+    ],
+    ...dataRows,
+    [
+      'รวมทั้งสิ้น',
+      `${rows.length} ราย`,
+      '',
+      '',
+      grandOrders,
+      '',
+      grandTotal,
+      100,
+      '',
+    ],
+  ];
+
+  const ws = XLSX.utils.aoa_to_sheet(sheetData);
+  ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 8 } }];
+  ws['!cols'] = [
+    { wch: 8 },
+    { wch: 36 },
+    { wch: 20 },
+    { wch: 16 },
+    { wch: 18 },
+    { wch: 20 },
+    { wch: 20 },
+    { wch: 12 },
+    { wch: 16 },
+  ];
+
+  XLSX.utils.book_append_sheet(wb, ws, 'วิเคราะห์ผู้จัดจำหน่าย');
+  XLSX.writeFile(
+    wb,
+    `สรุปการจัดซื้อตามผู้จัดจำหน่าย_${agency.fiscalYearBE}.xlsx`
+  );
+}
+
 
 
 

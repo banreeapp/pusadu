@@ -30,12 +30,14 @@ import {
   SheetsDatabaseConfig,
   SheetsSyncStatus,
   StockMovement,
+  Vendor,
 } from './types/inventory';
 import {
   DEFAULT_AGENCY_PROFILE,
   INITIAL_MATERIALS,
   INITIAL_MOVEMENTS,
   INITIAL_REQUISITIONS,
+  INITIAL_VENDORS,
 } from './data/initialMaterials';
 import {
   computeMaterialRow,
@@ -112,6 +114,7 @@ const STORAGE_KEYS = {
   categories: 'thai_material_ledger_categories_v1',
   requisitions: 'thai_material_ledger_requisitions_v1',
   physicalCounts: 'thai_material_ledger_physical_counts_v1',
+  vendors: 'thai_material_ledger_vendors_v1',
   lastBackup: 'thai_material_ledger_last_backup_v1',
   sheetsSync: 'thai_material_ledger_sheets_sync_v1',
   sheetsDbConfig: 'thai_material_ledger_sheets_db_config_v1',
@@ -256,6 +259,9 @@ export default function App() {
     );
     return stored[0]?.id || '';
   });
+  const [vendors, setVendors] = useState<Vendor[]>(() =>
+    loadFromStorage<Vendor[]>(STORAGE_KEYS.vendors, INITIAL_VENDORS)
+  );
   const [selectedStockCardId, setSelectedStockCardId] = useState<string>(
     () => INITIAL_MATERIALS.find((m) => !m.isPriceVariant)?.id || ''
   );
@@ -434,6 +440,14 @@ export default function App() {
       // ignore quota errors
     }
   }, [physicalCounts]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.vendors, JSON.stringify(vendors));
+    } catch {
+      // ignore quota errors
+    }
+  }, [vendors]);
 
   useEffect(() => {
     const unsubscribe = initAuth(
@@ -771,6 +785,33 @@ export default function App() {
     );
   };
 
+  const handleAddVendor = (
+    input: Omit<Vendor, 'id' | 'createdAt' | 'updatedAt'>
+  ): Vendor => {
+    const nowIso = new Date().toISOString();
+    const created: Vendor = {
+      id: `ven-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: input.name.trim(),
+      taxId: input.taxId?.trim() || undefined,
+      phone: input.phone?.trim() || undefined,
+      contactPerson: input.contactPerson?.trim() || undefined,
+      address: input.address?.trim() || undefined,
+      note: input.note?.trim() || undefined,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    setVendors((prev) => [...prev, created]);
+    return created;
+  };
+
+  const handleUpdateVendor = (next: Vendor) => {
+    setVendors((prev) => prev.map((v) => (v.id === next.id ? next : v)));
+  };
+
+  const handleDeleteVendor = (vendorId: string) => {
+    setVendors((prev) => prev.filter((v) => v.id !== vendorId));
+  };
+
   const handleRecordMovement = (payload: {
     materialId: string;
     type: 'purchase' | 'use';
@@ -780,6 +821,8 @@ export default function App() {
     note: string;
     docNo?: string;
     counterparty?: string;
+    vendorId?: string;
+    vendorName?: string;
   }) => {
     const target = materials.find((m) => m.id === payload.materialId);
     if (!target) return;
@@ -798,6 +841,8 @@ export default function App() {
       note: payload.note,
       docNo: payload.docNo,
       counterparty: payload.counterparty,
+      vendorId: payload.vendorId,
+      vendorName: payload.vendorName,
     };
 
     setMovements((prev) => [newMovement, ...prev]);
@@ -1236,6 +1281,7 @@ export default function App() {
       movements,
       requisitions,
       physicalCounts,
+      vendors,
     });
     const filename = downloadBackupJson(payload);
     const nowIso = new Date().toISOString();
@@ -1263,6 +1309,9 @@ export default function App() {
         setPhysicalCounts(next.physicalCounts);
         setSelectedCountId(next.physicalCounts[0]?.id || '');
       }
+      if (Array.isArray(next.vendors)) {
+        setVendors(next.vendors);
+      }
       setSelectedCategory('all');
       setSelectedVoucherId(next.requisitions[0]?.id || '');
       setSelectedStockCardId(
@@ -1271,7 +1320,7 @@ export default function App() {
           ''
       );
       return {
-        message: `กู้คืนข้อมูลทั้งหมดเรียบร้อยแล้ว (${next.materials.length} รายการวัสดุ, ${next.movements.length} ประวัติรับ-จ่าย, ${next.requisitions.length} ใบเบิก, ${(next.physicalCounts || []).length} รอบตรวจนับ)`,
+        message: `กู้คืนข้อมูลทั้งหมดเรียบร้อยแล้ว (${next.materials.length} รายการวัสดุ, ${next.movements.length} ประวัติรับ-จ่าย, ${next.requisitions.length} ใบเบิก, ${(next.physicalCounts || []).length} รอบตรวจนับ, ${(next.vendors || []).length} ผู้จัดจำหน่าย)`,
       };
     }
 
@@ -1283,6 +1332,7 @@ export default function App() {
         movements,
         requisitions,
         physicalCounts,
+        vendors,
       },
       payload.data
     );
@@ -1292,6 +1342,9 @@ export default function App() {
     setRequisitions(result.merged.requisitions);
     if (Array.isArray(result.merged.physicalCounts)) {
       setPhysicalCounts(result.merged.physicalCounts);
+    }
+    if (Array.isArray(result.merged.vendors)) {
+      setVendors(result.merged.vendors);
     }
 
     return {
@@ -1555,6 +1608,10 @@ export default function App() {
                 rows={computedRows}
                 categories={categories}
                 movements={movements}
+                vendors={vendors}
+                onAddVendor={handleAddVendor}
+                onUpdateVendor={handleUpdateVendor}
+                onDeleteVendor={handleDeleteVendor}
                 onNavigate={setActiveView}
                 onSelectCategory={(cat) => setSelectedCategory(cat)}
                 onQuickRestock={(row) => {
@@ -1874,6 +1931,8 @@ export default function App() {
         open={movementModalOpen}
         material={movementTarget}
         defaultType={movementDefaultType}
+        vendors={vendors}
+        onAddVendor={handleAddVendor}
         onSubmit={handleRecordMovement}
         onClose={() => {
           setMovementModalOpen(false);
@@ -1960,6 +2019,7 @@ export default function App() {
           movements,
           requisitions,
           physicalCounts,
+          vendors,
         }}
         lastBackupAt={lastBackupAt}
         onDownloadBackup={handleDownloadBackupJson}

@@ -10,6 +10,7 @@ import {
   RequisitionItem,
   RequisitionVoucher,
   StockMovement,
+  Vendor,
 } from '../types/inventory';
 
 export const BACKUP_SCHEMA_VERSION = 1;
@@ -22,6 +23,7 @@ export interface InventoryBackupData {
   movements: StockMovement[];
   requisitions: RequisitionVoucher[];
   physicalCounts?: PhysicalInventoryCount[];
+  vendors?: Vendor[];
 }
 
 export interface InventoryBackupPayload {
@@ -154,6 +156,8 @@ function normalizeMovement(raw: unknown, index: number): StockMovement | null {
     note: toStringOrEmpty(obj.note),
     docNo: toStringOrEmpty(obj.docNo).trim() || undefined,
     counterparty: toStringOrEmpty(obj.counterparty).trim() || undefined,
+    vendorId: toStringOrEmpty(obj.vendorId).trim() || undefined,
+    vendorName: toStringOrEmpty(obj.vendorName).trim() || undefined,
   };
 }
 
@@ -530,6 +534,33 @@ export function parseAndValidateBackupJson(rawText: string): ParseBackupResult {
         .filter((x): x is PhysicalInventoryCount => x !== null)
     : [];
 
+  const vendors: Vendor[] = Array.isArray(dataSource.vendors)
+    ? dataSource.vendors
+        .map((raw, idx): Vendor | null => {
+          if (typeof raw !== 'object' || raw === null) return null;
+          const obj = raw as Record<string, unknown>;
+          const name = toStringOrEmpty(obj.name).trim();
+          if (!name) return null;
+          return {
+            id:
+              toStringOrEmpty(obj.id).trim() ||
+              `ven-restored-${Date.now()}-${idx}`,
+            name,
+            taxId: toStringOrEmpty(obj.taxId).trim() || undefined,
+            phone: toStringOrEmpty(obj.phone).trim() || undefined,
+            contactPerson:
+              toStringOrEmpty(obj.contactPerson).trim() || undefined,
+            address: toStringOrEmpty(obj.address).trim() || undefined,
+            note: toStringOrEmpty(obj.note).trim() || undefined,
+            createdAt:
+              toStringOrEmpty(obj.createdAt) || new Date().toISOString(),
+            updatedAt:
+              toStringOrEmpty(obj.updatedAt) || new Date().toISOString(),
+          };
+        })
+        .filter((x): x is Vendor => x !== null)
+    : [];
+
   const agency = normalizeAgency(dataSource.agency);
   const exportedAt =
     toStringOrEmpty(root.exportedAt) || new Date().toISOString();
@@ -547,6 +578,7 @@ export function parseAndValidateBackupJson(rawText: string): ParseBackupResult {
       movements,
       requisitions,
       physicalCounts,
+      vendors,
     },
   };
 
@@ -608,6 +640,18 @@ export function mergeBackupDatasets(
   );
   const physicalCounts = [...newCounts, ...currentCounts];
 
+  const currentVendors = current.vendors || [];
+  const existingVendorIds = new Set(currentVendors.map((v) => v.id));
+  const existingVendorNames = new Set(
+    currentVendors.map((v) => v.name.trim().toLowerCase())
+  );
+  const newVendors = (incoming.vendors || []).filter(
+    (v) =>
+      !existingVendorIds.has(v.id) &&
+      !existingVendorNames.has(v.name.trim().toLowerCase())
+  );
+  const vendors = [...currentVendors, ...newVendors];
+
   return {
     merged: {
       agency: current.agency,
@@ -616,6 +660,7 @@ export function mergeBackupDatasets(
       movements,
       requisitions,
       physicalCounts,
+      vendors,
     },
     addedMaterials: newMaterials.length,
     addedMovements: newMovements.length,

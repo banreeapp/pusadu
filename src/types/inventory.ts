@@ -67,6 +67,18 @@ export interface ComputedMaterialRow extends MaterialEntry {
   netBookValue: number;
 }
 
+export interface Vendor {
+  id: string;
+  name: string;
+  taxId?: string;
+  phone?: string;
+  contactPerson?: string;
+  address?: string;
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface StockMovement {
   id: string;
   materialId: string;
@@ -80,6 +92,8 @@ export interface StockMovement {
   note: string;
   docNo?: string; // เลขที่เอกสาร (ใบสั่งซื้อ / ใบเบิกวัสดุ)
   counterparty?: string; // รับจาก / จ่ายให้
+  vendorId?: string; // รหัสอ้างอิงผู้จัดจำหน่าย
+  vendorName?: string; // ชื่อผู้จัดจำหน่าย ณ วันบันทึกรับเข้า
 }
 
 export interface AgencyProfile {

@@ -15,6 +15,7 @@ import {
   ComputedMaterialRow,
   MaterialCategory,
   StockMovement,
+  Vendor,
 } from '../types/inventory';
 import {
   computeLedgerTotals,
@@ -24,12 +25,19 @@ import {
 } from '../utils/calculations';
 import { StockUsageTrendsChart } from './StockUsageTrendsChart';
 import { MonthlyFlowAnalyticsChart } from './MonthlyFlowAnalyticsChart';
+import { VendorPurchaseAnalytics } from './VendorPurchaseAnalytics';
 
 interface DashboardOverviewProps {
   agency: AgencyProfile;
   rows: ComputedMaterialRow[];
   categories: string[];
   movements: StockMovement[];
+  vendors: Vendor[];
+  onAddVendor: (
+    vendor: Omit<Vendor, 'id' | 'createdAt' | 'updatedAt'>
+  ) => Vendor;
+  onUpdateVendor: (vendor: Vendor) => void;
+  onDeleteVendor: (vendorId: string) => void;
   onNavigate: (view: AppView) => void;
   onSelectCategory: (category: MaterialCategory | 'all') => void;
   onQuickRestock: (row: ComputedMaterialRow) => void;
@@ -41,6 +49,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   rows,
   categories,
   movements,
+  vendors,
+  onAddVendor,
+  onUpdateVendor,
+  onDeleteVendor,
   onNavigate,
   onSelectCategory,
   onQuickRestock,
@@ -312,6 +324,16 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       {/* 12-Month Stock Usage Trends Chart (Recharts) */}
       <StockUsageTrendsChart rows={rows} movements={movements} />
 
+      {/* Vendor / Supplier Annual Purchase Analytics */}
+      <VendorPurchaseAnalytics
+        agency={agency}
+        movements={movements}
+        vendors={vendors}
+        onAddVendor={onAddVendor}
+        onUpdateVendor={onUpdateVendor}
+        onDeleteVendor={onDeleteVendor}
+      />
+
       {/* Recent Stock Movements */}
       <div className="rounded-xl border border-slate-200 bg-white p-5">
         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
@@ -335,6 +357,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   <th className="py-2.5 pr-4 font-medium">วันที่</th>
                   <th className="py-2.5 pr-4 font-medium">รหัส / รายการ</th>
                   <th className="py-2.5 pr-4 font-medium">ประเภท</th>
+                  <th className="py-2.5 pr-4 font-medium">ผู้จัดจำหน่าย / ผู้เบิก</th>
                   <th className="py-2.5 pr-4 font-medium text-right">จำนวน</th>
                   <th className="py-2.5 pr-4 font-medium text-right">มูลค่ารวม (บาท)</th>
                   <th className="py-2.5 font-medium">หมายเหตุ</th>
@@ -364,6 +387,9 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                           เบิกใช้ไป
                         </span>
                       )}
+                    </td>
+                    <td className="py-2.5 pr-4 text-slate-600">
+                      {mov.vendorName || mov.counterparty || '-'}
                     </td>
                     <td className="py-2.5 pr-4 text-right font-mono-tabular text-slate-800">
                       {formatNumber(mov.qty)}

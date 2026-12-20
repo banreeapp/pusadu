@@ -3,7 +3,55 @@ import {
   MaterialEntry,
   RequisitionVoucher,
   StockMovement,
+  Vendor,
 } from '../types/inventory';
+
+export const INITIAL_VENDORS: Vendor[] = [
+  {
+    id: 'ven-1',
+    name: 'บริษัท สยามโอเอ ซัพพลาย จำกัด',
+    taxId: '0105561001234',
+    phone: '02-555-1201',
+    contactPerson: 'คุณกิตติพงศ์ วัฒนา',
+    address: '88/12 ถ.พหลโยธิน กรุงเทพฯ',
+    note: 'ผู้จัดจำหน่ายวัสดุสำนักงานและกระดาษ A4',
+    createdAt: '2026-10-01T08:00:00Z',
+    updatedAt: '2026-10-01T08:00:00Z',
+  },
+  {
+    id: 'ven-2',
+    name: 'ห้างหุ้นส่วนจำกัด ไทยรุ่งเรืองเวชภัณฑ์',
+    taxId: '0103559005678',
+    phone: '02-555-2480',
+    contactPerson: 'คุณนภัสสร เจริญสุข',
+    address: '142 ถ.วิภาวดีรังสิต กรุงเทพฯ',
+    note: 'เวชภัณฑ์ ชุดปฐมพยาบาล และน้ำยาฆ่าเชื้อ',
+    createdAt: '2026-10-01T08:00:00Z',
+    updatedAt: '2026-10-01T08:00:00Z',
+  },
+  {
+    id: 'ven-3',
+    name: 'ร้านพัฒนาเครื่องเขียนและแบบพิมพ์',
+    taxId: '3100500894123',
+    phone: '081-442-9801',
+    contactPerson: 'คุณสุรชัย แสงทอง',
+    address: '45 ม.3 ต.ในเมือง',
+    note: 'แบบพิมพ์ราชการและเครื่องเขียนทั่วไป',
+    createdAt: '2026-10-01T08:00:00Z',
+    updatedAt: '2026-10-01T08:00:00Z',
+  },
+  {
+    id: 'ven-4',
+    name: 'บริษัท กรุงไทยออโต้ลูบ จำกัด',
+    taxId: '0105558007741',
+    phone: '02-555-8899',
+    contactPerson: 'คุณธวัชชัย ศรีสวัสดิ์',
+    address: '219 ถ.บางนา-ตราด สมุทรปราการ',
+    note: 'น้ำมันเครื่องและวัสดุหล่อลื่น',
+    createdAt: '2026-10-01T08:00:00Z',
+    updatedAt: '2026-10-01T08:00:00Z',
+  },
+];
 
 export const DEFAULT_AGENCY_PROFILE: AgencyProfile = {
   agencyName: 'โรงพยาบาลส่งเสริมสุขภาพตำบลตัวอย่าง',
@@ -331,6 +379,10 @@ export const INITIAL_MOVEMENTS: StockMovement[] = [
     unitPrice: 105,
     totalAmount: 52500,
     date: '2026-10-12',
+    docNo: 'PO-2569/001',
+    counterparty: 'บริษัท สยามโอเอ ซัพพลาย จำกัด',
+    vendorId: 'ven-1',
+    vendorName: 'บริษัท สยามโอเอ ซัพพลาย จำกัด',
     note: 'รับเข้าคลังตามใบสั่งซื้อประจำปีงบประมาณ',
   },
   {
